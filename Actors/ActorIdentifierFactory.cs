@@ -180,7 +180,7 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
             case "retainer":
             {
                 if (!VerifyRetainerName(split[1]))
-                    throw new IdentifierParseError($"{split[1]} 不是有效的玩家名称。");
+                    throw new IdentifierParseError($"{split[1]} 不是有效的雇员名称。");
                 if (!ByteString.FromString(split[1], out var playerName))
                     throw new IdentifierParseError($"雇员字符串 {split[1]} 包含无效符号。");
 
@@ -330,29 +330,119 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
     /// <summary> Checks SE naming rules. </summary>
     public static bool VerifyPlayerName(ReadOnlySpan<byte> name)
     {
-        if (name.Length == 0) return false;
-        return FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name);
+        // CN: Accept current client naming rules in addition to Global SE naming rules.
+        if (VerifyClientPlayerName(name))
+            return true;
+
+        // Total no more than 20 characters + space.
+        // Grandfathered 1.0 characters may have 15 characters in first and last name and a space, so 31.
+        if (name.Length is < 5 or > 31)
+            return false;
+
+        // Forename and surname, no more spaces.
+        var splitIndex = name.IndexOf((byte)' ');
+        if (splitIndex < 0 || name[(splitIndex + 1)..].IndexOf((byte)' ') >= 0)
+            return false;
+
+        return CheckNamePart(name[..splitIndex], 2, 15) && CheckNamePart(name[(splitIndex + 1)..], 2, 15);
     }
 
     /// <summary> Checks SE naming rules. </summary>
     public static bool VerifyPlayerName(ReadOnlySpan<char> name)
     {
-        if (name.Length == 0) return false;
-        return FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name.ToString());
+        // CN: Accept current client naming rules in addition to Global SE naming rules.
+        if (VerifyClientPlayerName(name))
+            return true;
+
+        // Total no more than 20 characters + space.
+        // Grandfathered 1.0 characters may have 15 characters in first and last name and a space, so 31.
+        if (name.Length is < 5 or > 31)
+            return false;
+
+        // Forename and surname, no more spaces.
+        var splitIndex = name.IndexOf(' ');
+        if (splitIndex < 0 || name[(splitIndex + 1)..].IndexOf(' ') >= 0)
+            return false;
+
+        return CheckNamePart(name[..splitIndex], 2, 15) && CheckNamePart(name[(splitIndex + 1)..], 2, 15);
     }
 
     /// <summary> Checks SE naming rules. </summary>
     public static bool VerifyRetainerName(ReadOnlySpan<byte> name)
-    {
-        if (name.Length == 0) return false;
-        return FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name);
-    }
+        => VerifyClientPlayerName(name) || CheckNamePart(name, 3, 20);
 
     /// <summary> Checks SE naming rules. </summary>
     public static bool VerifyRetainerName(ReadOnlySpan<char> name)
+        => VerifyClientPlayerName(name) || CheckNamePart(name, 3, 20);
+
+    /// <summary> CN: Checks naming rules using the running game client's validator. </summary>
+    private static bool VerifyClientPlayerName(ReadOnlySpan<byte> name)
+        => name.Length > 0 && FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name);
+
+    /// <summary> CN: Checks naming rules using the running game client's validator. </summary>
+    private static bool VerifyClientPlayerName(ReadOnlySpan<char> name)
+        => name.Length > 0 && FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name.ToString());
+
+    /// <summary> Checks a single part of a name. </summary>
+    private static bool CheckNamePart(ReadOnlySpan<char> part, int minLength, int maxLength)
     {
-        if (name.Length == 0) return false;
-        return FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name.ToString());
+        // Each name part at least 2 and at most 15 characters for players, and at least 3 and at most 20 characters for retainers.
+        if (part.Length < minLength || part.Length > maxLength)
+            return false;
+
+        // Each part starting with capitalized letter.
+        if (part[0] is < 'A' or > 'Z')
+            return false;
+
+        // Every other symbol needs to be lowercase letter, hyphen or apostrophe.
+        var last = '\0';
+        for (var i = 1; i < part.Length; ++i)
+        {
+            var current = part[i];
+            if (current is not ('\'' or '-' or >= 'a' and <= 'z'))
+                return false;
+
+            // Hyphens can not be used in succession, after or before apostrophes or as the last symbol.
+            if (last is '\'' && current is '-')
+                return false;
+            if (last is '-' && current is '-' or '\'')
+                return false;
+
+            last = current;
+        }
+
+        return true;
+    }
+
+    /// <summary> Checks a single part of a name. </summary>
+    private static bool CheckNamePart(ReadOnlySpan<byte> part, int minLength, int maxLength)
+    {
+        // Each name part at least 2 and at most 15 characters for players, and at least 3 and at most 20 characters for retainers.
+        if (part.Length < minLength || part.Length > maxLength)
+            return false;
+
+        // Each part starting with capitalized letter.
+        if (part[0] is < (byte)'A' or > (byte)'Z')
+            return false;
+
+        // Every other symbol needs to be lowercase letter, hyphen or apostrophe.
+        var last = (byte)'\0';
+        for (var i = 1; i < part.Length; ++i)
+        {
+            var current = part[i];
+            if (current is not ((byte)'\'' or (byte)'-' or >= (byte)'a' and <= (byte)'z'))
+                return false;
+
+            // Hyphens can not be used in succession, after or before apostrophes or as the last symbol.
+            if (last is (byte)'\'' && current is (byte)'-')
+                return false;
+            if (last is (byte)'-' && current is (byte)'-' or (byte)'\'')
+                return false;
+
+            last = current;
+        }
+
+        return true;
     }
 
     /// <summary> Checks if the world is a valid public world or ushort.MaxValue (any world). </summary>

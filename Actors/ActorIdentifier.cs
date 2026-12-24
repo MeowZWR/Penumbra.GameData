@@ -107,80 +107,84 @@ public readonly struct ActorIdentifier : IEquatable<ActorIdentifier>
     {
         name ??= ToString();
 
-        // 判断是否包含空格来区分英文名和中文名
-        bool containsSpace = name.Contains(' ');
+        // CN: Check PlayerName itself (not formatted name) so cross-world CN names do not misroute.
+        if (Type is IdentifierType.Player or IdentifierType.Owned && !PlayerName.Span.Contains((byte)' ')
+         || Type is IdentifierType.Retainer && name.Contains('（'))
+            return IncognitoCn(name);
 
-        if (containsSpace)
+        switch (Type)
         {
-            // 处理英文名字匿名
-            switch (Type)
+            case IdentifierType.Player:
             {
-                case IdentifierType.Player:
-                    {
-                        var parts = name.Split(' ', 3);
-                        return parts.Length switch
-                         {
-                             2 => $"{parts[0][0]}. {parts[1][0]}.",
-                             3 => $"{parts[0][0]}. {parts[1][0]}. {parts[2]}",
-                             _ => $"ERROR ({name})",
-                         };
-                    }
-                case IdentifierType.Owned:
-                    {
-                        var parts = name.Split(' ', 3);
-                        return parts.Length switch
-                         {
-                             3 when parts[2][0] is '(' => $"{parts[0][0]}. {parts[1][0]}. {parts[2]}",
-                             3                         => $"{parts[0][0]}. {parts[1][0]}.'s {parts[2]}",
-                             _                         => $"ERROR ({name})",
-                         };
-                    }
-                case IdentifierType.Retainer:
-                    {
-                        var parts = name.Split(' ', 2);
-                        return parts.Length switch
-                         {
-                             2 => $"{parts[0][0]}. {parts[1]}",
-                             _ => $"ERROR ({name})",
-                         };
-                    }
+                var parts = name.Split(' ', 3);
+                return parts.Length switch
+                {
+                    2 => $"{parts[0][0]}. {parts[1][0]}.",
+                    3 => $"{parts[0][0]}. {parts[1][0]}. {parts[2]}",
+                    _ => $"ERROR ({name})",
+                };
+            }
+            case IdentifierType.Owned:
+            {
+                var parts = name.Split(' ', 3);
+                return parts.Length switch
+                {
+                    3 when parts[2][0] is '(' => $"{parts[0][0]}. {parts[1][0]}. {parts[2]}",
+                    3                         => $"{parts[0][0]}. {parts[1][0]}.'s {parts[2]}",
+                    _                         => $"ERROR ({name})",
+                };
+            }
+            case IdentifierType.Retainer:
+            {
+                var parts = name.Split(' ', 2);
+                return parts.Length switch
+                {
+                    2 => $"{parts[0][0]}. {parts[1]}",
+                    _ => $"ERROR ({name})",
+                };
             }
         }
-        else
+
+        return name;
+    }
+
+    /// <summary> CN: Obtain an incognito name for single-part (CN) player names and localized retainer strings. </summary>
+    private string IncognitoCn(string name)
+    {
+        if (name.Length == 0)
+            return $"ERROR ({name})";
+
+        switch (Type)
         {
-            // 处理中文名字匿名
-            switch (Type)
+            case IdentifierType.Player:
             {
-                case IdentifierType.Player:
-                    {
-                        var parts = name.Split(' ', 2);
-                        return parts.Length switch
-                         {
-                             1 => $"{parts[0][0]}*",
-                             2 => $"{parts[0][0]}*{parts[1]}",
-                             _ => $"ERROR ({name})",
-                         };        
-                    }
-                case IdentifierType.Owned:
-                    {
-                        var parts = name.Split('的', 2);
-                        return parts.Length switch
-                         {
-                             1 => $"{parts[0][0]}*",
-                             2 => $"{parts[0][0]}*的{parts[1]}",
-                             _ => $"ERROR ({name})",
-                         };
-                    }
-                case IdentifierType.Retainer:
-                    {
-                        var parts = name.Split(' ', 2);
-                        return parts.Length switch
-                         {
-                             1 => $"{parts[0][0]}*",
-                             2 => $"{parts[0][0]}*{parts[1]}",
-                             _ => $"ERROR ({name})",
-                         };
-                    }
+                var parts = name.Split(' ', 2);
+                return parts.Length switch
+                {
+                    1 when parts[0].Length > 0 => $"{parts[0][0]}*",
+                    2 when parts[0].Length > 0 => $"{parts[0][0]}* {parts[1]}",
+                    _                          => $"ERROR ({name})",
+                };
+            }
+            case IdentifierType.Owned:
+            {
+                var parts = name.Split('的', 2);
+                if (parts[0].Length == 0)
+                    return $"ERROR ({name})";
+
+                var ownerParts = parts[0].Split(' ', 2);
+                var owner      = ownerParts.Length == 2 ? $"{ownerParts[0][0]}* {ownerParts[1]}" : $"{ownerParts[0][0]}*";
+                return parts.Length == 2 ? $"{owner}的{parts[1]}" : owner;
+            }
+            case IdentifierType.Retainer:
+            {
+                var parts = name.Split('（', 2);
+                return parts.Length switch
+                {
+                    1 when parts[0].Length > 0 => $"{parts[0][0]}*",
+                    2 when parts[0].Length > 0 => $"{parts[0][0]}*（{parts[1]}",
+                    _                          => $"ERROR ({name})",
+                };
             }
         }
 
