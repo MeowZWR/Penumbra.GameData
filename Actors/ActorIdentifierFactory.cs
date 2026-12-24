@@ -329,11 +329,23 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
 
     /// <summary> Checks SE naming rules. </summary>
     public static bool VerifyPlayerName(ReadOnlySpan<byte> name)
-    {
-        // CN: Accept current client naming rules in addition to Global SE naming rules.
-        if (VerifyClientPlayerName(name))
-            return true;
+        => name.Length != 0 && (VerifyGlobalPlayerName(name) || VerifyChinesePlayerName(name) || VerifyClientPlayerName(name));
 
+    /// <summary> Checks SE naming rules. </summary>
+    public static bool VerifyPlayerName(ReadOnlySpan<char> name)
+        => name.Length != 0 && (VerifyGlobalPlayerName(name) || VerifyChinesePlayerName(name) || VerifyClientPlayerName(name));
+
+    /// <summary> Checks SE naming rules. </summary>
+    public static bool VerifyRetainerName(ReadOnlySpan<byte> name)
+        => name.Length != 0 && (CheckNamePart(name, 3, 20) || VerifyChinesePlayerName(name) || VerifyClientPlayerName(name));
+
+    /// <summary> Checks SE naming rules. </summary>
+    public static bool VerifyRetainerName(ReadOnlySpan<char> name)
+        => name.Length != 0 && (CheckNamePart(name, 3, 20) || VerifyChinesePlayerName(name) || VerifyClientPlayerName(name));
+
+    /// <summary> Checks Global SE naming rules. </summary>
+    private static bool VerifyGlobalPlayerName(ReadOnlySpan<byte> name)
+    {
         // Total no more than 20 characters + space.
         // Grandfathered 1.0 characters may have 15 characters in first and last name and a space, so 31.
         if (name.Length is < 5 or > 31)
@@ -347,13 +359,9 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
         return CheckNamePart(name[..splitIndex], 2, 15) && CheckNamePart(name[(splitIndex + 1)..], 2, 15);
     }
 
-    /// <summary> Checks SE naming rules. </summary>
-    public static bool VerifyPlayerName(ReadOnlySpan<char> name)
+    /// <summary> Checks Global SE naming rules. </summary>
+    private static bool VerifyGlobalPlayerName(ReadOnlySpan<char> name)
     {
-        // CN: Accept current client naming rules in addition to Global SE naming rules.
-        if (VerifyClientPlayerName(name))
-            return true;
-
         // Total no more than 20 characters + space.
         // Grandfathered 1.0 characters may have 15 characters in first and last name and a space, so 31.
         if (name.Length is < 5 or > 31)
@@ -366,22 +374,6 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
 
         return CheckNamePart(name[..splitIndex], 2, 15) && CheckNamePart(name[(splitIndex + 1)..], 2, 15);
     }
-
-    /// <summary> Checks SE naming rules. </summary>
-    public static bool VerifyRetainerName(ReadOnlySpan<byte> name)
-        => VerifyClientPlayerName(name) || CheckNamePart(name, 3, 20);
-
-    /// <summary> Checks SE naming rules. </summary>
-    public static bool VerifyRetainerName(ReadOnlySpan<char> name)
-        => VerifyClientPlayerName(name) || CheckNamePart(name, 3, 20);
-
-    /// <summary> CN: Checks naming rules using the running game client's validator. </summary>
-    private static bool VerifyClientPlayerName(ReadOnlySpan<byte> name)
-        => name.Length > 0 && FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name);
-
-    /// <summary> CN: Checks naming rules using the running game client's validator. </summary>
-    private static bool VerifyClientPlayerName(ReadOnlySpan<char> name)
-        => name.Length > 0 && FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name.ToString());
 
     /// <summary> Checks a single part of a name. </summary>
     private static bool CheckNamePart(ReadOnlySpan<char> part, int minLength, int maxLength)
@@ -443,6 +435,63 @@ public class ActorIdentifierFactory(ObjectManager objects, IFramework framework,
         }
 
         return true;
+    }
+
+    // CN: Fast zero-allocation managed check for CN naming rules (1-6 chars, CJK / middle dot / Latin with capitalized initial).
+    private static bool VerifyChinesePlayerName(ReadOnlySpan<byte> name)
+    {
+        if (name.Length is 0 or > 18)
+            return false;
+
+        var count = 0;
+        while (!name.IsEmpty)
+        {
+            if (Rune.DecodeFromUtf8(name, out var rune, out var bytesConsumed) != System.Buffers.OperationStatus.Done)
+                return false;
+
+            if (++count > 6 || !IsValidChineseNameChar(rune.Value, count == 1))
+                return false;
+
+            name = name[bytesConsumed..];
+        }
+
+        return true;
+    }
+
+    // CN: Fast zero-allocation managed check for CN naming rules (1-6 chars, CJK / middle dot / Latin with capitalized initial).
+    private static bool VerifyChinesePlayerName(ReadOnlySpan<char> name)
+    {
+        if (name.Length is 0 or > 6)
+            return false;
+
+        for (var i = 0; i < name.Length; ++i)
+        {
+            if (!IsValidChineseNameChar(name[i], i == 0))
+                return false;
+        }
+
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsValidChineseNameChar(int value, bool isFirst)
+        => value is (>= 0x4E00 and <= 0x9FFF) or 0x00B7 or (>= 'A' and <= 'Z')
+         || (!isFirst && value is >= 'a' and <= 'z');
+
+    // CN: Fallback to the running game client's native validator for any undocumented CN edge cases.
+    private static bool VerifyClientPlayerName(ReadOnlySpan<byte> name)
+        => name.Length > 0 && FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name);
+
+    // CN: Fallback to the running game client's native validator without heap allocation for typical names.
+    private static bool VerifyClientPlayerName(ReadOnlySpan<char> name)
+    {
+        if (name.Length == 0)
+            return false;
+
+        Span<byte> utf8 = stackalloc byte[128];
+        return Encoding.UTF8.TryGetBytes(name, utf8, out var written)
+            ? FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(utf8[..written])
+            : FFXIVClientStructs.FFXIV.Client.UI.UIGlobals.IsValidPlayerCharacterName(name.ToString());
     }
 
     /// <summary> Checks if the world is a valid public world or ushort.MaxValue (any world). </summary>
